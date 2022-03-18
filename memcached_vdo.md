@@ -195,6 +195,108 @@ memcached_vdo() {
 }
 ```
 
+# 에러 핸들링 일관성 이슈
+
+## 실패시 memcached_io_reset() 호출하지 않고 에러 코드를 그대로 반환
+
+```cxx
+auto.cc
+
+memcached_return_t rc= memcached_vdo(instance, vector, 7, true);
+if (ptr->flags.no_reply or memcached_failed(rc))
+{
+  return rc;
+}
+```
+
+## 실패시 항상 memcached_io_reset() 호출
+
+```cxx
+delete.cc
+
+memcached_return_t rc= MEMCACHED_SUCCESS;
+if ((rc= memcached_vdo(instance, vector, 3, to_write)) != MEMCACHED_SUCCESS)
+{
+  memcached_io_reset(instance);
+  return rc;
+}
+```
+
+## 실패시 조건부로 memcached_io_reset() 호출
+
+```cxx
+collection.cc
+
+rc= memcached_vdo(instance, vector, 4, to_write);
+
+if (rc == MEMCACHED_SUCCESS)
+{
+  ...
+}
+
+if (rc == MEMCACHED_WRITE_FAILURE)
+{
+  memcached_io_reset(instance);
+}
+```
+
+## 실패시 에러 코드 통합하여 반환
+
+```cxx
+exist.cc
+
+memcached_return_t rc;
+if ((rc= memcached_vdo(instance, vector, 3, true)) != MEMCACHED_SUCCESS)
+{
+  memcached_io_reset(instance);
+  return (rc == MEMCACHED_SUCCESS) ? MEMCACHED_WRITE_FAILURE : rc;
+}
+```
+
+## 실패 조건의 판단 방법 memcached_failed(rc)
+
+```cxx
+get.cc
+
+rc= memcached_vdo(instance, vector, 4, true);
+if (memcached_failed(rc))
+{
+  memcached_io_reset(instance);
+  memcached_set_error(*ptr, rc, MEMCACHED_AT);
+}
+return rc;
+```
+
+<details>
+<summary>memcached_failed() 소스 코드</summary>
+
+```cxx
+static inline bool memcached_failed(memcached_return_t rc)
+{
+  return (rc != MEMCACHED_SUCCESS && 
+          rc != MEMCACHED_END && 
+          rc != MEMCACHED_STORED && 
+          rc != MEMCACHED_STAT && 
+          rc != MEMCACHED_DELETED &&
+          rc != MEMCACHED_BUFFERED &&
+          rc != MEMCACHED_VALUE);
+}
+```
+
+</details>
+
+## 실패 조건의 판단 방법 rc != MEMCACHED_SUCESS
+
+```cxx
+stats.cc
+
+if (memcached_vdo(instance, vector, 2, true) != MEMCACHED_SUCCESS)
+{
+  memcached_io_reset(instance);
+  return MEMCACHED_WRITE_FAILURE;
+}
+```
+
 # 각 내부 함수의 동작에서 발생하는 오류 타입 검토
 ## 설정한 오류 타입은 적절한 것인지 검토
 - return 하는 모든 에러 코드를 조사해 보았는데, 에러 코드 타입 자체는 적절해 보입니다.
